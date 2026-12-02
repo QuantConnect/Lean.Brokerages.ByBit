@@ -48,7 +48,7 @@ namespace QuantConnect.Brokerages.Bybit;
 [BrokerageFactory(typeof(BybitBrokerageFactory))]
 public partial class BybitBrokerage : BaseWebsocketsBrokerage, IDataQueueHandler
 {
-    private static readonly List<BybitProductCategory> SupportedBybitProductCategories = new() { BybitProductCategory.Spot, BybitProductCategory.Linear };
+    private static readonly List<BybitProductCategory> SupportedBybitProductCategories = new() { BybitProductCategory.Spot, BybitProductCategory.Linear, BybitProductCategory.Inverse };
 
     private static readonly List<SecurityType> SuppotedSecurityTypes = new() { SecurityType.Crypto, SecurityType.CryptoFuture };
 
@@ -92,7 +92,7 @@ public partial class BybitBrokerage : BaseWebsocketsBrokerage, IDataQueueHandler
     /// <summary>
     /// Parameterless constructor for brokerage
     /// </summary>
-    public BybitBrokerage() : base(MarketName)
+    public BybitBrokerage() : base(Market.Bybit)
     {
     }
 
@@ -131,7 +131,7 @@ public partial class BybitBrokerage : BaseWebsocketsBrokerage, IDataQueueHandler
     public BybitBrokerage(string apiKey, string apiSecret, string restApiUrl, string webSocketBaseUrl,
         IAlgorithm algorithm, IOrderProvider orderProvider, ISecurityProvider securityProvider,
         IDataAggregator aggregator, LiveNodePacket job, BybitVIPLevel vipLevel = BybitVIPLevel.VIP0)
-        : base(MarketName)
+        : base(Market.Bybit)
     {
         Initialize(
             webSocketBaseUrl,
@@ -348,8 +348,9 @@ public partial class BybitBrokerage : BaseWebsocketsBrokerage, IDataQueueHandler
 
         if (baseCanSubscribe && symbol.SecurityType == SecurityType.CryptoFuture)
         {
-            //Can only subscribe to non-inverse pairs
-            return CurrencyPairUtil.TryDecomposeCurrencyPair(symbol, out _, out var quoteCurrency) && quoteCurrency == "USDT";
+            return CurrencyPairUtil.TryDecomposeCurrencyPair(symbol, out _, out var quoteCurrency) &&
+                   (quoteCurrency is "USDT" || SupportedBybitProductCategories.Contains(BybitProductCategory.Inverse) &&
+                       quoteCurrency is "USD");
         }
 
         return baseCanSubscribe;
@@ -534,17 +535,32 @@ public partial class BybitBrokerage : BaseWebsocketsBrokerage, IDataQueueHandler
                 return BybitProductCategory.Spot;
 
             case SecurityType.CryptoFuture:
-                if (!CurrencyPairUtil.TryDecomposeCurrencyPair(symbol, out _, out var quoteCurrency) ||
-                    quoteCurrency != "USDT")
+                if (CurrencyPairUtil.TryDecomposeCurrencyPair(symbol, out _, out var quoteCurrency))
                 {
-                    throw new ArgumentException($"Invalid symbol: {symbol}. Only linear futures are supported.");
+                    if (quoteCurrency == "USDT")
+                    {
+                        return BybitProductCategory.Linear;
+                    }
+                    if (quoteCurrency == "USD")
+                    {
+                        return BybitProductCategory.Inverse;
+                    }
                 }
-
-                return BybitProductCategory.Linear;
+                throw new ArgumentException($"Invalid symbol: {symbol}. Only linear futures are supported.");
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(symbol), symbol, "Not supported security type");
         }
+    }
+
+    private IEnumerable<BybitProductCategory> GetWorkingProductCategories(BrokerageName brokerageName)
+    {
+        if (brokerageName == BrokerageName.BybitInverseFutures)
+        {
+            return [BybitProductCategory.Inverse];
+        }
+
+        return [BybitProductCategory.Spot, BybitProductCategory.Linear];
     }
 
     /// <summary>
